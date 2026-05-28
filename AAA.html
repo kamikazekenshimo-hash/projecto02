@@ -1,0 +1,653 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Hekto Studios - Bosque Geométrico</title>
+    <style>
+        body {
+            margin: 0;
+            padding: 0;
+            background-color: #050505;
+            color: #eee;
+            font-family: 'Courier New', Courier, monospace;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            height: 100vh;
+            overflow: hidden;
+            user-select: none;
+            touch-action: none; /* Previene scroll táctil accidental */
+        }
+
+        /* Contenedor adaptativo */
+        #game-wrapper {
+            position: relative;
+            width: 100%;
+            max-width: 800px;
+            aspect-ratio: 800 / 480;
+            background-color: #000;
+            box-shadow: 0 0 30px rgba(0,0,0,1);
+            border: 4px solid #5a4b3c;
+        }
+
+        canvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+            background-color: #121c12; 
+            image-rendering: pixelated;
+        }
+
+        /* --- UI OVERLAYS --- */
+        .overlay {
+            position: absolute;
+            top: 0; left: 0; width: 100%; height: 100%;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            background-color: rgba(10, 15, 10, 0.95);
+            z-index: 10;
+            opacity: 0;
+            pointer-events: none;
+            transition: opacity 0.5s ease;
+        }
+        .overlay.active {
+            opacity: 1;
+            pointer-events: auto;
+        }
+
+        /* Intro Cinemática */
+        #intro-screen {
+            background-color: #000;
+            z-index: 100;
+            transition: opacity 1.5s ease;
+            cursor: pointer;
+        }
+        #intro-logo {
+            max-width: 300px;
+            width: 80%;
+            animation: pulse 3s infinite;
+        }
+        .logo-fallback {
+            font-size: 40px; font-weight: bold; color: #00a8ff;
+            text-shadow: 0 0 10px #00a8ff, 0 0 20px #e1b12c;
+            text-align: center;
+        }
+        @keyframes pulse {
+            0% { transform: scale(0.95); opacity: 0.8; }
+            50% { transform: scale(1.05); opacity: 1; }
+            100% { transform: scale(0.95); opacity: 0.8; }
+        }
+
+        /* Menús */
+        h1.title {
+            font-size: 8vw; /* Adaptativo */
+            max-font-size: 40px;
+            color: #a4c2a5; margin-bottom: 20px;
+            text-shadow: 2px 2px 4px #000;
+            text-align: center;
+        }
+        @media (min-width: 500px) { h1.title { font-size: 40px; } }
+
+        .menu-btn {
+            background: transparent;
+            border: 2px solid #5a4b3c;
+            color: #eee;
+            font-family: 'Courier New', Courier, monospace;
+            font-size: 20px;
+            padding: 10px 20px;
+            margin: 8px;
+            cursor: pointer;
+            transition: all 0.2s;
+            width: 80%;
+            max-width: 300px;
+        }
+        .menu-btn:hover, .menu-btn:active {
+            background: #5a4b3c; color: #fff; transform: scale(1.05);
+        }
+
+        .slot-btn { display: flex; flex-direction: column; align-items: center; padding: 10px; }
+        .slot-title { font-weight: bold; font-size: 18px; color: #ffcc00;}
+        .slot-info { font-size: 12px; color: #aaa; margin-top: 5px;}
+
+        /* HUD del juego y Pausa */
+        #hud {
+            position: absolute;
+            top: 10px; left: 10px; right: 10px;
+            display: none;
+            justify-content: space-between;
+            align-items: flex-start;
+            z-index: 5;
+            pointer-events: none; /* Para que solo los botones se puedan clickear */
+        }
+        #hud-health {
+            background: rgba(0,0,0,0.7); padding: 5px 15px;
+            border-radius: 5px; border: 1px solid #333;
+            pointer-events: auto;
+        }
+        #btn-pausa {
+            background: rgba(0,0,0,0.7);
+            border: 1px solid #5a4b3c; color: #fff;
+            font-size: 24px; padding: 5px 10px;
+            border-radius: 5px; cursor: pointer;
+            pointer-events: auto;
+        }
+
+        /* Controles Táctiles (Solo celulares) */
+        #touch-controls {
+            position: absolute;
+            bottom: 10px; left: 0; width: 100%;
+            display: none; /* Se activa con media query */
+            justify-content: space-between;
+            padding: 0 20px;
+            box-sizing: border-box;
+            z-index: 5;
+        }
+        .dpad, .action-btns {
+            display: flex; gap: 10px;
+        }
+        .touch-btn {
+            width: 60px; height: 60px;
+            background: rgba(255, 255, 255, 0.15);
+            border: 2px solid rgba(255, 255, 255, 0.3);
+            border-radius: 50%;
+            color: white; font-size: 24px; font-weight: bold;
+            display: flex; justify-content: center; align-items: center;
+            user-select: none;
+        }
+        .touch-btn:active { background: rgba(255, 255, 255, 0.4); }
+
+        @media (max-width: 850px) {
+            #touch-controls { display: flex; }
+            #game-wrapper { border: none; border-radius: 0; }
+        }
+        
+        .key { background: #333; padding: 2px 6px; border-radius: 4px; border-bottom: 2px solid #111;}
+        #loading-text { color: #ffcc00; font-size: 14px; margin-top: 15px; }
+    </style>
+</head>
+<body>
+
+    <div id="game-wrapper">
+        
+        <!-- HUD -->
+        <div id="hud">
+            <div id="hud-health">
+                <span style="font-weight:bold; color:white;">VIDA:</span> 
+                <span id="hp-display" style="font-size: 20px;">❤️❤️❤️</span>
+            </div>
+            <button id="btn-pausa">⏸️</button>
+        </div>
+
+        <canvas id="gameCanvas" width="800" height="480"></canvas>
+
+        <!-- CONTROLES TÁCTILES -->
+        <div id="touch-controls">
+            <div class="dpad">
+                <div class="touch-btn" id="t-left">◀</div>
+                <div class="touch-btn" id="t-right">▶</div>
+            </div>
+            <div class="action-btns">
+                <div class="touch-btn" id="t-attack" style="font-size:18px;">👊</div>
+                <div class="touch-btn" id="t-jump">⬆</div>
+            </div>
+        </div>
+
+        <!-- PANTALLA INTRO -->
+        <div id="intro-screen" class="overlay active">
+            <img id="intro-logo" src="Colibri.Games.png" alt="Hekto Studios" onerror="this.style.display='none'; document.getElementById('logo-text').style.display='block';">
+            <div id="logo-text" class="logo-fallback" style="display:none;">
+                HEKTO STUDIOS<br>
+                <span style="font-size: 20px; color: #e1b12c;">KAMIKAZE GAMES</span>
+            </div>
+            <p style="color:#555; font-size:12px; position:absolute; bottom:20px;">Toca para saltar</p>
+        </div>
+
+        <!-- MENÚ PRINCIPAL -->
+        <div id="main-menu" class="overlay">
+            <h1 class="title">BOSQUE GEOMÉTRICO</h1>
+            <button class="menu-btn" id="btn-iniciar">INICIAR</button>
+            <button class="menu-btn" id="btn-ajustes">AJUSTES</button>
+            <div id="auth-status" style="margin-top: 30px; font-size: 12px; color: #666;">Conectando a los servidores...</div>
+        </div>
+
+        <!-- MENÚ SLOTS -->
+        <div id="slots-menu" class="overlay">
+            <h1 class="title">PARTIDAS</h1>
+            <button class="menu-btn slot-btn" id="slot-a">
+                <span class="slot-title">RANURA A</span><span class="slot-info" id="info-a">Cargando...</span>
+            </button>
+            <button class="menu-btn slot-btn" id="slot-b">
+                <span class="slot-title">RANURA B</span><span class="slot-info" id="info-b">Cargando...</span>
+            </button>
+            <button class="menu-btn slot-btn" id="slot-c">
+                <span class="slot-title">RANURA C</span><span class="slot-info" id="info-c">Cargando...</span>
+            </button>
+            <button class="menu-btn" id="btn-volver-slots" style="margin-top:20px;">VOLVER</button>
+            <div id="loading-text">Sincronizando con la nube...</div>
+        </div>
+
+        <!-- MENÚ PAUSA -->
+        <div id="pause-screen" class="overlay">
+            <h1 class="title">PAUSA</h1>
+            <button class="menu-btn" id="btn-reanudar">REANUDAR</button>
+            <button class="menu-btn" id="btn-ajustes-pausa">AJUSTES</button>
+            <button class="menu-btn" id="btn-salir-pausa">MENÚ PRINCIPAL</button>
+        </div>
+
+        <!-- MENÚ AJUSTES -->
+        <div id="settings-menu" class="overlay">
+            <h1 class="title">AJUSTES</h1>
+            <p>Controles PC:</p>
+            <p>Mover: <span class="key">A</span> <span class="key">D</span> | Saltar: <span class="key">W</span></p>
+            <p>Atacar: <span class="key">F</span></p>
+            <p style="margin-top:15px; font-size:12px; color:#aaa;">(Controles táctiles disponibles en móvil)</p>
+            <br>
+            <button class="menu-btn" id="btn-volver-ajustes">VOLVER</button>
+        </div>
+
+        <!-- GAME OVER -->
+        <div id="gameover-screen" class="overlay">
+            <h1 class="title" style="color: #ff4444;">SIN CORAZONES</h1>
+            <button class="menu-btn" id="btn-reintentar">REINTENTAR</button>
+            <button class="menu-btn" id="btn-salir-menu">MENÚ PRINCIPAL</button>
+        </div>
+
+        <!-- DESPERTAR -->
+        <div id="awakening-screen" class="overlay" style="background-color: rgba(10, 10, 15, 0.98);">
+            <h1 class="title" style="color: #8a2be2; font-size: 30px;">¿No te parece injusto?</h1>
+            <p style="color: #ccc; max-width: 600px; text-align: center; margin: 10px 20px;">
+                Tus enemigos gozan de 2 segundos de invulnerabilidad... mientras tú caes tan fácilmente.
+            </p>
+            <p style="color: #5bc0ff; font-weight: bold; margin: 20px 0 30px 0; text-align: center;">
+                Nivelemos las cosas. Levántate de nuevo.
+            </p>
+            <button class="menu-btn" id="btn-aceptar-poder" style="border-color: #5bc0ff; color: #5bc0ff;">ACEPTAR EL DON</button>
+        </div>
+
+        <!-- VICTORIA -->
+        <div id="win-screen" class="overlay">
+            <h1 class="title" style="color: #ffcc00;">¡GEOMETRÍA SUPERADA!</h1>
+            <button class="menu-btn" id="btn-victoria-menu">MENÚ PRINCIPAL</button>
+        </div>
+
+    </div>
+
+<script type="module">
+    // Garantizar que la intro pase sin importar si Firebase falla.
+    let introSkipped = false;
+    const skipIntro = () => {
+        if(introSkipped) return;
+        introSkipped = true;
+        showScreen(mainMenu);
+    };
+    document.getElementById('intro-screen').onclick = skipIntro;
+    setTimeout(skipIntro, 3500); // Forzar salida a los 3.5 segundos
+
+    // --- FIREBASE SETUP ---
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+    import { getAuth, signInWithCustomToken, signInAnonymously, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+    import { getFirestore, doc, getDoc, setDoc } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+    let auth, db, currentUser = null;
+    let savedData = { A: null, B: null, C: null };
+    let activeSlot = null;
+    let appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+
+    try {
+        const firebaseConfig = typeof __firebase_config !== 'undefined' ? JSON.parse(__firebase_config) : {};
+        const app = initializeApp(firebaseConfig);
+        auth = getAuth(app);
+        db = getFirestore(app);
+
+        const initAuth = async () => {
+            if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+                await signInWithCustomToken(auth, __initial_auth_token);
+            } else {
+                await signInAnonymously(auth);
+            }
+        };
+        initAuth();
+
+        onAuthStateChanged(auth, async (user) => {
+            if (user) {
+                currentUser = user;
+                document.getElementById('auth-status').innerText = "Conectado a la nube.";
+                await fetchSaves();
+            }
+        });
+    } catch (e) {
+        console.error("Error Firebase (Ejecución local permitida):", e);
+        document.getElementById('auth-status').innerText = "Modo Local (Sin guardado en nube)";
+    }
+
+    async function fetchSaves() {
+        if (!currentUser) return;
+        try {
+            const docRef = doc(db, 'artifacts', appId, 'users', currentUser.uid, 'saves', 'slots');
+            const docSnap = await getDoc(docRef);
+            if (docSnap.exists()) savedData = docSnap.data();
+            else await setDoc(docRef, savedData);
+            updateSlotsUI();
+        } catch (e) { console.error(e); }
+    }
+
+    async function saveProgressToCloud() {
+        if (!currentUser || !activeSlot) return;
+        try {
+            const docRef = doc(db, 'artifacts', appId, 'users', currentUser.uid, 'saves', 'slots');
+            savedData[activeSlot] = { deathCount: deathCount, hasUpgradedIrames: hasUpgradedIrames };
+            await setDoc(docRef, savedData, { merge: true });
+            updateSlotsUI();
+        } catch (e) { console.error(e); }
+    }
+
+    function updateSlotsUI() {
+        ['A', 'B', 'C'].forEach(slot => {
+            const infoEl = document.getElementById(`info-${slot.toLowerCase()}`);
+            if (savedData[slot]) {
+                let status = `Muertes: ${savedData[slot].deathCount}`;
+                if (savedData[slot].hasUpgradedIrames) status += " | Poder Oculto";
+                infoEl.innerText = status; infoEl.style.color = "#a4c2a5";
+            } else {
+                infoEl.innerText = "- Nueva Partida -"; infoEl.style.color = "#aaa";
+            }
+        });
+    }
+
+    // --- UI NAVIGATION ---
+    const mainMenu = document.getElementById('main-menu');
+    const slotsMenu = document.getElementById('slots-menu');
+    const settingsMenu = document.getElementById('settings-menu');
+    const pauseScreen = document.getElementById('pause-screen');
+    const gameoverScreen = document.getElementById('gameover-screen');
+    const awakeningScreen = document.getElementById('awakening-screen');
+    const winScreen = document.getElementById('win-screen');
+    const hud = document.getElementById('hud');
+    const touchControls = document.getElementById('touch-controls');
+    
+    let previousScreen = null; // Para saber a donde regresar desde Ajustes
+
+    function showScreen(screenEl) {
+        document.querySelectorAll('.overlay').forEach(el => el.classList.remove('active'));
+        if(screenEl) screenEl.classList.add('active');
+        
+        // El HUD y controles táctiles solo se ven si estamos jugando (ningún menú activo excepto pausa)
+        if (screenEl === null) {
+            hud.style.display = 'flex';
+        } else {
+            hud.style.display = 'none';
+            // Borrar teclas apretadas para evitar caminar solo al quitar pausa
+            Object.keys(keys).forEach(k => keys[k] = false); 
+        }
+    }
+
+    // Eventos Menús
+    document.getElementById('btn-iniciar').onclick = () => showScreen(slotsMenu);
+    document.getElementById('btn-ajustes').onclick = () => { previousScreen = mainMenu; showScreen(settingsMenu); };
+    document.getElementById('btn-volver-slots').onclick = () => showScreen(mainMenu);
+    document.getElementById('btn-volver-ajustes').onclick = () => showScreen(previousScreen);
+
+    // Eventos Pausa
+    document.getElementById('btn-pausa').onclick = () => {
+        if(isPlaying) { isPlaying = false; showScreen(pauseScreen); }
+    };
+    document.getElementById('btn-reanudar').onclick = () => {
+        isPlaying = true; showScreen(null);
+    };
+    document.getElementById('btn-ajustes-pausa').onclick = () => {
+        previousScreen = pauseScreen; showScreen(settingsMenu);
+    };
+    document.getElementById('btn-salir-pausa').onclick = () => {
+        isPlaying = false; showScreen(mainMenu);
+    };
+
+    function startSlot(slotId) {
+        activeSlot = slotId;
+        let data = savedData[slotId];
+        if (data) { deathCount = data.deathCount; hasUpgradedIrames = data.hasUpgradedIrames; } 
+        else { deathCount = 0; hasUpgradedIrames = false; }
+        
+        showScreen(null); resetGameAndStart();
+    }
+    document.getElementById('slot-a').onclick = () => startSlot('A');
+    document.getElementById('slot-b').onclick = () => startSlot('B');
+    document.getElementById('slot-c').onclick = () => startSlot('C');
+
+    document.getElementById('btn-reintentar').onclick = () => { showScreen(null); resetGameAndStart(); }
+    document.getElementById('btn-aceptar-poder').onclick = () => { showScreen(null); resetGameAndStart(); }
+    document.getElementById('btn-salir-menu').onclick = () => showScreen(mainMenu);
+    document.getElementById('btn-victoria-menu').onclick = () => showScreen(mainMenu);
+
+    // --- CONTROLES (TECLADO Y TÁCTIL) ---
+    const keys = {};
+    window.addEventListener('keydown', (e) => { 
+        keys[e.key.toLowerCase()] = true; 
+        if(["arrowup","arrowdown","arrowleft","arrowright"," "].indexOf(e.key) > -1) e.preventDefault();
+    });
+    window.addEventListener('keyup', (e) => { keys[e.key.toLowerCase()] = false; });
+
+    function bindTouch(id, keyStr) {
+        const el = document.getElementById(id);
+        el.addEventListener('touchstart', (e) => { e.preventDefault(); keys[keyStr] = true; });
+        el.addEventListener('touchend', (e) => { e.preventDefault(); keys[keyStr] = false; });
+        el.addEventListener('touchcancel', (e) => { e.preventDefault(); keys[keyStr] = false; });
+    }
+    bindTouch('t-left', 'a');
+    bindTouch('t-right', 'd');
+    bindTouch('t-jump', 'w');
+    bindTouch('t-attack', 'f');
+
+    // --- LÓGICA DEL MOTOR DE JUEGO ---
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    const UNIT = 20; const BLOCK = UNIT * 2; const LEVEL_WIDTH = 120 * BLOCK; 
+
+    let cameraX = 0; let isPlaying = false; let deathCount = 0; let hasUpgradedIrames = false; 
+
+    let player = {
+        x: BLOCK * 1, y: BLOCK * 9, width: BLOCK, height: BLOCK * 2,    
+        vx: 0, vy: 0, speed: 5, jumpPower: -13.5, 
+        grounded: false, facingRight: true, attacking: false, attackTimer: 0,
+        maxHp: 3, hp: 3, invulnerable: 0,      
+        colorTop: '#4a90e2', colorBottom: '#2a5a8a'
+    };
+
+    const platforms = []; const enemies = []; const trees = []; const particles = [];
+
+    // Generación Simétrica
+    function addSymmetricPlatform(xBlock, yBlock, widthBlocks) {
+        let pX = xBlock * BLOCK; let pY = yBlock * BLOCK; let pW = widthBlocks * BLOCK; let pH = BLOCK; 
+        platforms.push({ x: pX, y: pY, width: pW, height: pH });
+        let mirrorX = LEVEL_WIDTH - pX - pW;
+        if (mirrorX !== pX && mirrorX > pX) platforms.push({ x: mirrorX, y: pY, width: pW, height: pH });
+    }
+    function addSymmetricEnemy(spawnXBlock, spawnYBlock, type, minPlatformBlock, maxPlatformBlock) {
+        let pX = spawnXBlock * BLOCK; let w = BLOCK * 2; let h = type === 'Oso' ? BLOCK * 2 : BLOCK; let pY = (spawnYBlock * BLOCK) - h; 
+        let minPx = minPlatformBlock * BLOCK; let maxPx = maxPlatformBlock * BLOCK;
+        let speed = type === 'Oso' ? 1.5 : 2.5; let maxHp = type === 'Oso' ? 5 : 4; let dmg = type === 'Oso' ? 3 : 2;    
+        enemies.push({ x: pX, y: pY, width: w, height: h, type: type, vx: speed, initialVx: speed, startX: pX, minX: minPx, maxX: maxPx, alive: true, hp: maxHp, maxHp: maxHp, damage: dmg, invulnerable: 0, facingRight: speed > 0, attacking: false, attackTimer: 0, attackCooldown: 0 });
+        let mirrorX = LEVEL_WIDTH - pX - w;
+        if (mirrorX !== pX) enemies.push({ x: mirrorX, y: pY, width: w, height: h, type: type, vx: -speed, initialVx: -speed, startX: mirrorX, minX: LEVEL_WIDTH - maxPx, maxX: LEVEL_WIDTH - minPx, alive: true, hp: maxHp, maxHp: maxHp, damage: dmg, invulnerable: 0, facingRight: -speed > 0, attacking: false, attackTimer: 0, attackCooldown: 0 });
+    }
+    function addSymmetricTree(xBlock, heightBlocks) {
+        let pX = xBlock * BLOCK; let pW = BLOCK * 2; let pH = heightBlocks * BLOCK; let pY = (11 * BLOCK) - pH; 
+        trees.push({x: pX, y: pY, width: pW, height: pH});
+        let mirrorX = LEVEL_WIDTH - pX - pW;
+        if (mirrorX !== pX) trees.push({x: mirrorX, y: pY, width: pW, height: pH});
+    }
+
+    // Mapa
+    addSymmetricPlatform(0, 11, 60); addSymmetricPlatform(6, 8, 6); addSymmetricPlatform(15, 6, 6);  
+    addSymmetricPlatform(24, 4, 5); addSymmetricPlatform(32, 7, 5); addSymmetricPlatform(40, 5, 7);  
+    addSymmetricPlatform(50, 8, 4); addSymmetricPlatform(55, 5, 10); 
+    addSymmetricTree(3, 8); addSymmetricTree(11, 6); addSymmetricTree(20, 10); addSymmetricTree(28, 7); addSymmetricTree(38, 9); addSymmetricTree(47, 6); addSymmetricTree(59, 12); 
+    addSymmetricEnemy(7, 8, 'Lobo', 6, 12); addSymmetricEnemy(17, 6, 'Lobo', 15, 21); addSymmetricEnemy(25, 4, 'Lobo', 24, 29);  
+    addSymmetricEnemy(33, 7, 'Lobo', 32, 37); addSymmetricEnemy(42, 5, 'Lobo', 40, 47); addSymmetricEnemy(30, 11, 'Oso', 20, 40); addSymmetricEnemy(49, 11, 'Oso', 47, 55); addSymmetricEnemy(59, 5, 'Oso', 55, 65);
+
+    const goal = { x: 118 * BLOCK, y: 9 * BLOCK, width: BLOCK, height: BLOCK * 2 };
+    const gravity = 0.6;
+
+    function resetGameAndStart() {
+        player.x = BLOCK * 1; player.y = BLOCK * 9; player.vx = 0; player.vy = 0; player.facingRight = true;
+        player.hp = player.maxHp; player.invulnerable = 0; player.attacking = false;
+        
+        if (hasUpgradedIrames) { player.colorTop = '#5bc0ff'; player.colorBottom = '#3a78c4'; } 
+        else { player.colorTop = '#4a90e2'; player.colorBottom = '#2a5a8a'; }
+        
+        enemies.forEach(e => { e.alive = true; e.x = e.startX; e.hp = e.maxHp; e.invulnerable = 0; e.attacking = false; e.attackTimer = 0; e.attackCooldown = 0; e.vx = e.initialVx; e.facingRight = e.initialVx > 0; });
+        particles.length = 0;
+        isPlaying = true;
+        updateHUD();
+    }
+
+    function checkCollision(r1, r2) { return r1.x < r2.x + r2.width && r1.x + r1.width > r2.x && r1.y < r2.y + r2.height && r1.y + r1.height > r2.y; }
+    function createParticles(x, y, color) { for(let i=0; i<15; i++) particles.push({ x: x, y: y, vx: (Math.random() - 0.5) * 12, vy: (Math.random() - 0.5) * 12, life: 25, color: color }); }
+    function updateHUD() { let str = ""; for (let i = 0; i < player.maxHp; i++) str += i < player.hp ? "❤️" : "💔"; document.getElementById('hp-display').innerText = str; }
+
+    async function handleDeath() {
+        isPlaying = false; player.hp = 0; updateHUD(); deathCount++; 
+        await saveProgressToCloud();
+        if (deathCount === 2 && !hasUpgradedIrames) { hasUpgradedIrames = true; showScreen(awakeningScreen); await saveProgressToCloud(); } 
+        else { showScreen(gameoverScreen); }
+    }
+
+    async function handleWin() { isPlaying = false; showScreen(winScreen); await saveProgressToCloud(); }
+
+    function takeDamage(amount, fromRight) {
+        player.hp -= amount; player.invulnerable = hasUpgradedIrames ? 120 : 60;
+        createParticles(player.x + player.width/2, player.y + player.height/2, '#ff0000'); 
+        player.vx = fromRight ? 10 : -10; player.vy = -5;
+        updateHUD();
+        if (player.hp <= 0) handleDeath();
+    }
+
+    function update() {
+        if (!isPlaying) return;
+
+        if (player.invulnerable > 0) player.invulnerable--;
+        enemies.forEach(e => { if (e.invulnerable > 0) e.invulnerable--; });
+
+        if (keys['a'] || keys['arrowleft']) { player.vx = -player.speed; player.facingRight = false; }
+        else if (keys['d'] || keys['arrowright']) { player.vx = player.speed; player.facingRight = true; }
+        else { player.vx = 0; }
+
+        if ((keys['w'] || keys['arrowup']) && player.grounded) { player.vy = player.jumpPower; player.grounded = false; }
+        if (keys['f'] && !player.attacking) { player.attacking = true; player.attackTimer = 15; }
+        
+        let damageDealtThisFrame = false; 
+        if (player.attacking) { player.attackTimer--; if (player.attackTimer === 14) damageDealtThisFrame = true; if (player.attackTimer <= 0) player.attacking = false; }
+
+        player.vy += gravity; player.x += player.vx; player.y += player.vy;
+        if (player.x < 0) player.x = 0; if (player.x > LEVEL_WIDTH - player.width) player.x = LEVEL_WIDTH - player.width;
+
+        player.grounded = false;
+        for (let p of platforms) {
+            if (player.x < p.x + p.width && player.x + player.width > p.x && player.y + player.height > p.y && player.y + player.height - player.vy <= p.y) {
+                player.grounded = true; player.vy = 0; player.y = p.y - player.height;
+            }
+        }
+
+        let attackBox = null;
+        if (player.attacking) attackBox = { x: player.facingRight ? player.x + player.width : player.x - BLOCK, y: player.y + BLOCK/2, width: BLOCK, height: BLOCK };
+
+        for (let e of enemies) {
+            if (!e.alive) continue;
+            let bearAttackBox = null;
+            if (e.type === 'Oso') {
+                let distToPlayer = player.x - (e.x + e.width/2);
+                if (Math.abs(distToPlayer) < BLOCK * 2.5 && Math.abs(player.y - e.y) < BLOCK * 2 && e.attackCooldown <= 0) { e.attacking = true; e.attackTimer = 35; e.attackCooldown = 90; e.facingRight = distToPlayer > 0; }
+                if (e.attackCooldown > 0) e.attackCooldown--;
+                if (e.attacking) {
+                    e.vx = 0; e.attackTimer--;
+                    if (e.attackTimer < 20 && e.attackTimer > 10) bearAttackBox = { x: e.facingRight ? e.x + e.width : e.x - BLOCK, y: e.y + BLOCK/2, width: BLOCK, height: BLOCK };
+                    if (e.attackTimer <= 0) { e.attacking = false; e.vx = e.facingRight ? Math.abs(e.initialVx) : -Math.abs(e.initialVx); }
+                }
+            }
+            if (!e.attacking) {
+                e.x += e.vx;
+                if (e.x < e.minX) { e.x = e.minX; e.vx *= -1; e.facingRight = true; } 
+                else if (e.x + e.width > e.maxX) { e.x = e.maxX - e.width; e.vx *= -1; e.facingRight = false; }
+            }
+            if (bearAttackBox && checkCollision(bearAttackBox, player) && player.invulnerable === 0) takeDamage(3, e.facingRight);
+            if (!bearAttackBox && checkCollision(player, e) && player.invulnerable === 0) takeDamage(e.damage, e.x > player.x ? false : true);
+            if (attackBox && checkCollision(attackBox, e) && damageDealtThisFrame && e.invulnerable === 0) {
+                e.hp -= 2; e.invulnerable = 120; createParticles(attackBox.x + BLOCK/2, attackBox.y + BLOCK/2, '#f5a623'); 
+                e.x += player.facingRight ? 10 : -10;
+                if (e.x < e.minX) e.x = e.minX; if (e.x + e.width > e.maxX) e.x = e.maxX - e.width;
+                if (e.hp <= 0) { e.alive = false; createParticles(e.x + e.width/2, e.y + e.height/2, e.type === 'Oso' ? '#6b4423' : '#555555'); }
+            }
+        }
+        for (let i = particles.length - 1; i >= 0; i--) { let p = particles[i]; p.x += p.vx; p.y += p.vy; p.life--; if (p.life <= 0) particles.splice(i, 1); }
+        if (checkCollision(player, goal)) handleWin();
+        cameraX = player.x - canvas.width / 2 + player.width / 2;
+        if (cameraX < 0) cameraX = 0; if (cameraX > LEVEL_WIDTH - canvas.width) cameraX = LEVEL_WIDTH - canvas.width;
+    }
+
+    function draw() {
+        ctx.fillStyle = '#121c12'; ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.save(); ctx.translate(-cameraX, 0);
+
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.05)'; ctx.lineWidth = 1;
+        for(let x = 0; x <= LEVEL_WIDTH; x += BLOCK) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, canvas.height); ctx.stroke(); }
+        for(let y = 0; y <= canvas.height; y += BLOCK) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(LEVEL_WIDTH, y); ctx.stroke(); }
+
+        for(let t of trees) { for(let bx = 0; bx < t.width; bx+=BLOCK) { for(let by = 0; by < t.height; by+=BLOCK) {
+            ctx.fillStyle = '#0a110a'; ctx.fillRect(t.x + bx, t.y + by, BLOCK, BLOCK); ctx.strokeStyle = '#050a05'; ctx.strokeRect(t.x + bx, t.y + by, BLOCK, BLOCK);
+        }}}
+        for (let p of platforms) { for (let bx = 0; bx < p.width; bx += BLOCK) { for (let by = 0; by < p.height; by += BLOCK) {
+            ctx.fillStyle = '#3a2b1c'; ctx.fillRect(p.x + bx, p.y + by, BLOCK, BLOCK); ctx.strokeStyle = '#1e160e'; ctx.lineWidth = 2; ctx.strokeRect(p.x + bx, p.y + by, BLOCK, BLOCK);
+            if (by === 0) { ctx.fillStyle = '#2d4c1e'; ctx.fillRect(p.x + bx, p.y + by, BLOCK, 8); }
+        }}}
+
+        for(let by=0; by<goal.height; by+=BLOCK) {
+            ctx.fillStyle = '#ffcc00'; ctx.fillRect(goal.x, goal.y + by, BLOCK, BLOCK); ctx.strokeStyle = '#fff'; ctx.strokeRect(goal.x, goal.y + by, BLOCK, BLOCK);
+        }
+
+        for (let e of enemies) {
+            if (e.alive) {
+                if (e.invulnerable > 0 && Math.floor(Date.now() / 100) % 2 === 0) ctx.fillStyle = '#fff'; 
+                else ctx.fillStyle = e.type === 'Oso' ? '#6b4423' : '#555555'; 
+
+                for (let bx = 0; bx < e.width; bx += BLOCK) { for (let by = 0; by < e.height; by += BLOCK) {
+                    ctx.fillRect(e.x + bx, e.y + by, BLOCK, BLOCK); ctx.strokeStyle = '#111'; ctx.strokeRect(e.x + bx, e.y + by, BLOCK, BLOCK);
+                }}
+                ctx.fillStyle = '#ffea00'; let eyeX = e.facingRight ? e.x + e.width - 15 : e.x + 5; ctx.fillRect(eyeX, e.y + 10, 10, 10);
+                ctx.fillStyle = '#fff'; let teethX = e.facingRight ? e.x + e.width - 20 : e.x;
+                ctx.beginPath(); ctx.moveTo(teethX + 5, e.y + 30); ctx.lineTo(teethX + 15, e.y + 30); ctx.lineTo(teethX + 10, e.y + 40); ctx.fill();
+
+                if (e.type === 'Oso' && e.attacking && e.attackTimer < 20 && e.attackTimer > 10) {
+                    ctx.fillStyle = 'rgba(107, 68, 35, 0.9)'; let aX = e.facingRight ? e.x + e.width : e.x - BLOCK;
+                    ctx.fillRect(aX, e.y + BLOCK/2, BLOCK, BLOCK); ctx.strokeStyle = '#fff'; ctx.strokeRect(aX, e.y + BLOCK/2, BLOCK, BLOCK);
+                }
+
+                ctx.font = "14px Arial"; ctx.fillStyle = "white";
+                let strE = ""; for (let i = 0; i < e.maxHp; i++) strE += i < e.hp ? "❤️" : "💔";
+                let textWidth = ctx.measureText(strE).width; ctx.fillText(strE, e.x + (e.width/2) - (textWidth/2), e.y - 10);
+            }
+        }
+
+        if (player.hp > 0 || isPlaying) {
+            if (player.invulnerable === 0 || Math.floor(Date.now() / 100) % 2 === 0) {
+                if (hasUpgradedIrames) { ctx.fillStyle = 'rgba(91, 192, 255, 0.3)'; ctx.fillRect(player.x - 5, player.y - 5, BLOCK + 10, BLOCK * 2 + 10); }
+                ctx.fillStyle = player.colorTop; ctx.fillRect(player.x, player.y, BLOCK, BLOCK); ctx.strokeStyle = '#1e4066'; ctx.strokeRect(player.x, player.y, BLOCK, BLOCK);
+                ctx.fillStyle = player.colorBottom; ctx.fillRect(player.x, player.y + BLOCK, BLOCK, BLOCK); ctx.strokeStyle = '#1e4066'; ctx.strokeRect(player.x, player.y + BLOCK, BLOCK, BLOCK);
+                ctx.fillStyle = '#fff'; let pEyeX = player.facingRight ? player.x + 25 : player.x + 5; ctx.fillRect(pEyeX, player.y + 10, 10, 10);
+            }
+            if (player.attacking) {
+                ctx.fillStyle = 'rgba(245, 166, 35, 0.9)'; let aX = player.facingRight ? player.x + BLOCK : player.x - BLOCK;
+                ctx.fillRect(aX, player.y + BLOCK/2, BLOCK, BLOCK); ctx.strokeStyle = '#fff'; ctx.strokeRect(aX, player.y + BLOCK/2, BLOCK, BLOCK);
+            }
+        }
+        for (let p of particles) { ctx.fillStyle = p.color; ctx.globalAlpha = p.life / 25; ctx.fillRect(p.x, p.y, 8, 8); ctx.globalAlpha = 1.0; }
+        ctx.restore();
+    }
+
+    function gameLoop() { update(); draw(); requestAnimationFrame(gameLoop); }
+    gameLoop();
+</script>
+</body>
+</html>
